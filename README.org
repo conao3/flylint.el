@@ -1,8 +1,14 @@
-#+title: flylint.el
 #+author: Naoya Yamashita
 
-[[https://github.com/conao3/flylint.el/blob/master/LICENSE][https://img.shields.io/github/license/conao3/flylint.el.svg?style=flat-square]]
-[[https://github.com/conao3/flylint.el/releases][https://img.shields.io/github/tag/conao3/flylint.el.svg?style=flat-square]]
+#+html: <p align="center"><img src="docs/assets/banner.png" alt="flylint.el: Check your code while you type, right inside Emacs" width="880"></p>
+
+#+html: <p align="center"><strong>Check your code while you type, right inside Emacs</strong></p>
+
+#+html: <p align="center"><a href="https://elispore.conao3.com/?q=repo:conao3/flylint.el"><img src="https://img.shields.io/static/v1?label=elispore&amp;message=flylint.el&amp;color=c96442" alt="Elispore"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/flylint.el" alt="License"></a> <a href="flylint.el"><img src="https://img.shields.io/badge/Emacs-24.4%2B-7F5AB6" alt="Emacs 24.4+"></a> <a href="https://github.com/conao3/flylint.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/flylint.el?style=flat" alt="GitHub stars"></a></p>
+
+#+html: <p align="center"><a href="#installation">Install</a> | <a href="#usage">Usage</a> | <a href="#customization">Customization</a> | <a href="#license">License</a></p>
+
+#+html: <h1>flylint.el</h1>
 
 A lightweight linting framework for Emacs.
 
