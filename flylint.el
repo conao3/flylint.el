@@ -1,4 +1,4 @@
-;;; flylint.el --- Flylint       -*- lexical-binding: t; -*-
+;;; flylint.el --- Check buffers with external linters  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2019  Naoya Yamashita <conao3@gmail.com>
 
@@ -25,16 +25,237 @@
 
 ;;; Commentary:
 
-;; leaf expnad
-;;
-;; More information is [[https://github.com/conao3/flylint.el][here]]
+;; Register a command and its output parser with `flylint-register-checker',
+;; then enable `flylint-mode' in a buffer with a matching major mode.
+;; Run `flylint-check-buffer' to check immediately.
 
 
 ;;; Code:
 
+(require 'cl-lib)
+
 (defgroup flylint nil
-  "Flylint"
-  :group 'lisp)
+  "Check buffers with external linters."
+  :group 'tools)
+
+(defcustom flylint-delay 0.4
+  "Seconds to wait after a buffer change before checking it."
+  :type 'number)
+
+(defface flylint-error
+  '((t :underline (:style wave :color "red3")))
+  "Face for error diagnostics.")
+
+(defface flylint-warning
+  '((t :underline (:style wave :color "dark orange")))
+  "Face for warning diagnostics.")
+
+(defface flylint-info
+  '((t :underline (:style wave :color "royal blue")))
+  "Face for informational diagnostics.")
+
+(cl-defstruct (flylint-error
+               (:constructor flylint-error-new
+                             (line column level message &key checker)))
+  "A diagnostic at one-based character coordinates."
+  line column level message checker)
+
+(defvar flylint--checkers nil
+  "Registered checkers, with newer registrations first.")
+
+(defvar flylint-mode)
+(defvar-local flylint--timer nil)
+(defvar-local flylint--process nil)
+(defvar-local flylint--overlays nil)
+
+(defun flylint-register-checker (name command parser modes &optional exit-statuses)
+  "Register or replace the checker NAME.
+COMMAND is a list containing an executable and its arguments.  Its standard
+input receives the entire buffer as UTF-8 without saving the buffer.
+PARSER receives the combined standard output and error as a string and
+returns diagnostics created with `flylint-error-new'.  Use one-based line
+and character column numbers, or nil for the start of the line.
+MODES lists the supported major modes, including their derived modes.
+EXIT-STATUSES lists the usable exit codes and defaults to (0 1).
+The most recent matching registration with an available command takes priority."
+  (setq flylint--checkers
+        (cons (list name command parser modes (or exit-statuses '(0 1)))
+              (assq-delete-all name flylint--checkers))))
+
+(defun flylint--checker ()
+  "Return the best available checker for the current buffer."
+  (cl-find-if
+   (lambda (checker)
+     (and (apply #'derived-mode-p (nth 3 checker))
+          (executable-find (car (nth 1 checker)))))
+   flylint--checkers))
+
+(defun flylint--clear-overlays ()
+  "Delete all Flylint overlays in the current buffer."
+  (mapc #'delete-overlay flylint--overlays)
+  (setq flylint--overlays nil))
+
+(defun flylint--cancel ()
+  "Cancel the current buffer's pending check and discard its output."
+  (when flylint--timer
+    (cancel-timer flylint--timer)
+    (setq flylint--timer nil))
+  (when flylint--process
+    (let* ((process flylint--process)
+           (output (process-buffer process)))
+      (setq flylint--process nil)
+      (set-process-sentinel process #'ignore)
+      (delete-process process)
+      (when (buffer-live-p output)
+        (kill-buffer output)))))
+
+(defun flylint--cleanup ()
+  "Clear diagnostics and stop the current check."
+  (flylint--cancel)
+  (flylint--clear-overlays))
+
+(defun flylint--add-overlay (diagnostic)
+  "Place an overlay for DIAGNOSTIC in the current buffer."
+  (let ((line (flylint-error-line diagnostic))
+        (column (or (flylint-error-column diagnostic) 1))
+        (face (cdr (assq (flylint-error-level diagnostic)
+                        '((error . flylint-error)
+                          (warning . flylint-warning)
+                          (info . flylint-info))))))
+    (when (and (integerp line) (> line 0)
+               (integerp column) (> column 0) face)
+      (save-excursion
+        (goto-char (point-min))
+        (when (and (zerop (forward-line (1- line))) (bolp))
+          (let* ((end-of-line (line-end-position))
+                 (start (min end-of-line (+ (point) (1- column))))
+                 (end (progn
+                        (goto-char start)
+                        (skip-syntax-forward "w_" end-of-line)
+                        (max (point) (min (point-max) (1+ start)))))
+                 (overlay (make-overlay start end)))
+            (overlay-put overlay 'face face)
+            (overlay-put overlay 'help-echo (flylint-error-message diagnostic))
+            (when (= start end)
+              (overlay-put overlay 'before-string
+                           (propertize " " 'face face)))
+            (push overlay flylint--overlays)))))))
+
+(defun flylint--publish (process output event)
+  "Parse diagnostics from PROCESS in OUTPUT or report failure EVENT."
+  (let ((tick (process-get process 'flylint-tick))
+        (name (process-get process 'flylint-checker)))
+    (when (and flylint-mode (= tick (buffer-chars-modified-tick)))
+      (condition-case err
+          (if (and (eq (process-status process) 'exit)
+                   (memq (process-exit-status process)
+                         (process-get process 'flylint-exit-statuses)))
+              (let* ((text (with-current-buffer output (buffer-string)))
+                     (diagnostics
+                      (funcall (process-get process 'flylint-parser) text)))
+                (when (and flylint-mode
+                           (= tick (buffer-chars-modified-tick))
+                           (not (or flylint--timer flylint--process)))
+                  (save-restriction
+                    (widen)
+                    (mapc #'flylint--add-overlay diagnostics))))
+            (message "Flylint %s: %s" name (replace-regexp-in-string "\n" "" event)))
+        (error
+         (flylint--clear-overlays)
+         (message "Flylint %s: %s" name (error-message-string err)))))))
+
+(defun flylint--finish (process event)
+  "Publish diagnostics from PROCESS after its terminal EVENT."
+  (when (memq (process-status process) '(exit signal failed))
+    (let ((source (process-get process 'flylint-source))
+          (output (process-buffer process)))
+      (unwind-protect
+          (when (buffer-live-p source)
+            (with-current-buffer source
+              (when (eq process flylint--process)
+                (setq flylint--process nil)
+                (flylint--publish process output event))))
+        (when (buffer-live-p output)
+          (kill-buffer output))))))
+
+(defun flylint--start (checker)
+  "Run CHECKER against a snapshot of the current buffer."
+  (let ((source (current-buffer))
+        (tick (buffer-chars-modified-tick))
+        (input (save-restriction
+                 (widen)
+                 (buffer-substring-no-properties (point-min) (point-max))))
+        (output (generate-new-buffer " *flylint output*"))
+        (process-connection-type nil)
+        (coding-system-for-read 'utf-8-unix)
+        (coding-system-for-write 'utf-8-unix)
+        process)
+    (condition-case err
+        (progn
+          (setq process (apply #'start-process "flylint" output (nth 1 checker)))
+          (setq flylint--process process)
+          (set-process-query-on-exit-flag process nil)
+          (process-put process 'flylint-source source)
+          (process-put process 'flylint-tick tick)
+          (process-put process 'flylint-checker (car checker))
+          (process-put process 'flylint-parser (nth 2 checker))
+          (process-put process 'flylint-exit-statuses (nth 4 checker))
+          (set-process-sentinel process #'flylint--finish)
+          (process-send-string process input)
+          (when (process-live-p process)
+            (process-send-eof process)))
+      (quit
+       (if process
+           (when (eq process flylint--process)
+             (flylint--cancel))
+         (kill-buffer output))
+       (signal (car err) (cdr err)))
+      (error
+       (cond
+        ((not process)
+         (kill-buffer output)
+         (message "Flylint %s: %s" (car checker) (error-message-string err)))
+        ((and (eq process flylint--process) (process-live-p process))
+         (flylint--cancel)
+         (message "Flylint %s: %s" (car checker) (error-message-string err))))))))
+
+(defun flylint-check-buffer ()
+  "Check the current buffer immediately when Flylint mode is enabled."
+  (interactive)
+  (when flylint-mode
+    (flylint--cleanup)
+    (let ((checker (flylint--checker)))
+      (when checker
+        (flylint--start checker)))))
+
+(defun flylint--check-buffer (buffer)
+  "Start the deferred check in BUFFER."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq flylint--timer nil)
+      (flylint-check-buffer))))
+
+(defun flylint--schedule (&rest change)
+  "Discard diagnostics after CHANGE and schedule a check."
+  (ignore change)
+  (flylint--cleanup)
+  (setq flylint--timer
+        (run-at-time flylint-delay nil #'flylint--check-buffer (current-buffer))))
+
+;;;###autoload
+(define-minor-mode flylint-mode
+  "Check the current buffer and highlight diagnostics as you edit."
+  :lighter " Flylint"
+  (if flylint-mode
+      (progn
+        (add-hook 'after-change-functions #'flylint--schedule nil t)
+        (add-hook 'change-major-mode-hook #'flylint--cleanup nil t)
+        (add-hook 'kill-buffer-hook #'flylint--cleanup nil t)
+        (flylint--schedule))
+    (remove-hook 'after-change-functions #'flylint--schedule t)
+    (remove-hook 'change-major-mode-hook #'flylint--cleanup t)
+    (remove-hook 'kill-buffer-hook #'flylint--cleanup t)
+    (flylint--cleanup)))
 
 (provide 'flylint)
 

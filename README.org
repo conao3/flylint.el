@@ -40,11 +40,41 @@ Clone the repository and add it to your load path:
 
 * Usage
 
-Once installed, require the package in your Emacs configuration:
+Register a checker for the modes you want to lint. This example uses
+=awk= to flag TODO markers in programming buffers.
 
 #+begin_src emacs-lisp
 (require 'flylint)
+
+(flylint-register-checker
+ 'todo
+ '("awk" "match($0, /TODO/) { print NR, RSTART }")
+ (lambda (output)
+   (mapcar (lambda (line)
+             (let ((position (mapcar #'string-to-number (split-string line))))
+               (flylint-error-new (car position) (cadr position)
+                                  'warning "Resolve this TODO")))
+           (split-string output "\n" t)))
+ '(prog-mode))
+
+(add-hook 'prog-mode-hook #'flylint-mode)
 #+end_src
+
+[[file:docs/assets/diagnostics.png]]
+
+Example buffer in Emacs 31.1 with the Modus Operandi theme.
+
+Hover over an underline to read the diagnostic. Use =M-x flylint-check-buffer=
+to check immediately, or toggle checking in the current buffer with
+=M-x flylint-mode=.
+
+Flylint checks the full buffer, including unsaved edits, by sending UTF-8
+text to the checker on standard input. The parser receives stdout and stderr
+together and returns diagnostics with one-based line and character columns.
+A nil column means the start of the line. If multiple checkers match, Flylint
+runs the last one registered whose executable is available. Exit codes 0 and
+1 are parsed by default. Pass a list of exit codes as the fifth argument to
+=flylint-register-checker= to override that.
 
 * Customization
 
