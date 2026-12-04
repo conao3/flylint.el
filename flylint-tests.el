@@ -115,10 +115,13 @@
         (flylint-mode 1)
         (flylint-check-buffer)
         (let* ((process flylint--process)
-               (output (process-buffer process)))
+               (output (process-buffer process))
+               (input-file (process-get process 'flylint-input-file)))
+          (should (file-exists-p input-file))
           (flylint-mode -1)
           (should-not (process-live-p process))
-          (should-not (buffer-live-p output)))
+          (should-not (buffer-live-p output))
+          (should-not (file-exists-p input-file)))
         (should-not flylint--timer)
         (should-not flylint--process)
         (should-not flylint--overlays)
@@ -204,6 +207,53 @@
       (should (equal (overlay-get (car flylint--overlays) 'help-echo)
                      "Remove WARN"))
       (should (= (cl-count 'test flylint--checkers :key #'car) 1)))))
+
+(ert-deftest flylint-tests-large-check-returns-before-checker-reads ()
+  (let* ((gate-dir (make-temp-file "flylint-gate-" t))
+         (gate (expand-file-name "start; reading" gate-dir))
+         (command (list "sh" "-c"
+                        "for i in 1 2 3 4 5 6 7 8 9 10; do
+                           if test -f \"$1\"; then exec wc -c; fi
+                           sleep 0.25
+                         done
+                         exit 2"
+                        "flylint-fixture" gate))
+         (size (* 1024 1024))
+         bytes-read)
+    (unwind-protect
+        (flylint-tests--with-checker command
+            (lambda (output)
+              (setq bytes-read (string-to-number output))
+              nil)
+          (with-temp-buffer
+            (text-mode)
+            (insert (make-string size ?a))
+            (flylint-mode 1)
+            (flylint-check-buffer)
+            (should (process-live-p flylint--process))
+            (let ((input-file (process-get flylint--process 'flylint-input-file)))
+              (should (file-exists-p input-file))
+              (should (= (logand (file-modes input-file) #o777) #o600))
+              (write-region "" nil gate nil 'quiet)
+              (flylint-tests--wait (lambda () (null flylint--process)))
+              (should (equal bytes-read size))
+              (should-not (file-exists-p input-file)))))
+      (delete-directory gate-dir t))))
+
+(ert-deftest flylint-tests-reports-checker-failure-with-stderr ()
+  (flylint-tests--with-checker
+      '("sh" "-c" "printf 'missing sample configuration\\n' >&2; exit 2")
+      (lambda (_output) (ert-fail "Unexpected parser invocation"))
+    (with-temp-buffer
+      (text-mode)
+      (flylint-mode 1)
+      (flylint-check-buffer)
+      (flylint-tests--wait (lambda () (null flylint--process)))
+      (should-not flylint--overlays)
+      (with-current-buffer "*Messages*"
+        (goto-char (point-max))
+        (should (re-search-backward
+                 "Flylint test: .*2: missing sample configuration" nil t))))))
 
 ;; Local Variables:
 ;; indent-tabs-mode: nil

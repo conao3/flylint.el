@@ -95,19 +95,26 @@ The most recent matching registration with an available command takes priority."
   (mapc #'delete-overlay flylint--overlays)
   (setq flylint--overlays nil))
 
+(defun flylint--release (output input-file)
+  "Remove temporary OUTPUT and INPUT-FILE for a completed check."
+  (when (buffer-live-p output)
+    (kill-buffer output))
+  (when input-file
+    (delete-file input-file)))
+
 (defun flylint--cancel ()
   "Cancel the current buffer's pending check and discard its output."
   (when flylint--timer
     (cancel-timer flylint--timer)
     (setq flylint--timer nil))
   (when flylint--process
-    (let* ((process flylint--process)
-           (output (process-buffer process)))
+    (let ((process flylint--process))
       (setq flylint--process nil)
       (set-process-sentinel process #'ignore)
-      (delete-process process)
-      (when (buffer-live-p output)
-        (kill-buffer output)))))
+      (unwind-protect
+          (delete-process process)
+        (flylint--release (process-buffer process)
+                          (process-get process 'flylint-input-file))))))
 
 (defun flylint--cleanup ()
   "Clear diagnostics and stop the current check."
@@ -141,25 +148,33 @@ The most recent matching registration with an available command takes priority."
                            (propertize " " 'face face)))
             (push overlay flylint--overlays)))))))
 
+(defun flylint--report-failure (name event output)
+  "Report checker NAME's failure EVENT with the first line of OUTPUT."
+  (let ((status (replace-regexp-in-string "\n" "" event)))
+    (if (string-match "[^\r\n]+" output)
+        (message "Flylint %s: %s: %s" name status
+                 (truncate-string-to-width (match-string 0 output) 200))
+      (message "Flylint %s: %s" name status))))
+
 (defun flylint--publish (process output event)
   "Parse diagnostics from PROCESS in OUTPUT or report failure EVENT."
   (let ((tick (process-get process 'flylint-tick))
         (name (process-get process 'flylint-checker)))
     (when (and flylint-mode (= tick (buffer-chars-modified-tick)))
       (condition-case err
-          (if (and (eq (process-status process) 'exit)
-                   (memq (process-exit-status process)
-                         (process-get process 'flylint-exit-statuses)))
-              (let* ((text (with-current-buffer output (buffer-string)))
-                     (diagnostics
-                      (funcall (process-get process 'flylint-parser) text)))
-                (when (and flylint-mode
-                           (= tick (buffer-chars-modified-tick))
-                           (not (or flylint--timer flylint--process)))
-                  (save-restriction
-                    (widen)
-                    (mapc #'flylint--add-overlay diagnostics))))
-            (message "Flylint %s: %s" name (replace-regexp-in-string "\n" "" event)))
+          (let ((text (with-current-buffer output (buffer-string))))
+            (if (and (eq (process-status process) 'exit)
+                     (memq (process-exit-status process)
+                           (process-get process 'flylint-exit-statuses)))
+                (let ((diagnostics
+                       (funcall (process-get process 'flylint-parser) text)))
+                  (when (and flylint-mode
+                             (= tick (buffer-chars-modified-tick))
+                             (not (or flylint--timer flylint--process)))
+                    (save-restriction
+                      (widen)
+                      (mapc #'flylint--add-overlay diagnostics))))
+              (flylint--report-failure name event text)))
         (error
          (flylint--clear-overlays)
          (message "Flylint %s: %s" name (error-message-string err)))))))
@@ -168,56 +183,65 @@ The most recent matching registration with an available command takes priority."
   "Publish diagnostics from PROCESS after its terminal EVENT."
   (when (memq (process-status process) '(exit signal failed))
     (let ((source (process-get process 'flylint-source))
-          (output (process-buffer process)))
+          (output (process-buffer process))
+          (input-file (process-get process 'flylint-input-file)))
       (unwind-protect
           (when (buffer-live-p source)
             (with-current-buffer source
               (when (eq process flylint--process)
                 (setq flylint--process nil)
                 (flylint--publish process output event))))
-        (when (buffer-live-p output)
-          (kill-buffer output))))))
+        (flylint--release output input-file)))))
 
 (defun flylint--start (checker)
   "Run CHECKER against a snapshot of the current buffer."
-  (let ((source (current-buffer))
-        (tick (buffer-chars-modified-tick))
-        (input (save-restriction
-                 (widen)
-                 (buffer-substring-no-properties (point-min) (point-max))))
-        (output (generate-new-buffer " *flylint output*"))
-        (process-connection-type nil)
-        (coding-system-for-read 'utf-8-unix)
-        (coding-system-for-write 'utf-8-unix)
-        process)
-    (condition-case err
-        (progn
-          (setq process (apply #'start-process "flylint" output (nth 1 checker)))
-          (setq flylint--process process)
-          (set-process-query-on-exit-flag process nil)
-          (process-put process 'flylint-source source)
-          (process-put process 'flylint-tick tick)
-          (process-put process 'flylint-checker (car checker))
-          (process-put process 'flylint-parser (nth 2 checker))
-          (process-put process 'flylint-exit-statuses (nth 4 checker))
-          (set-process-sentinel process #'flylint--finish)
-          (process-send-string process input)
-          (when (process-live-p process)
-            (process-send-eof process)))
-      (quit
-       (if process
-           (when (eq process flylint--process)
-             (flylint--cancel))
-         (kill-buffer output))
-       (signal (car err) (cdr err)))
-      (error
-       (cond
-        ((not process)
-         (kill-buffer output)
-         (message "Flylint %s: %s" (car checker) (error-message-string err)))
-        ((and (eq process flylint--process) (process-live-p process))
-         (flylint--cancel)
-         (message "Flylint %s: %s" (car checker) (error-message-string err))))))))
+  (cl-destructuring-bind (name command parser _modes exit-statuses) checker
+    (let ((source (current-buffer))
+          (tick (buffer-chars-modified-tick))
+          (output (generate-new-buffer " *flylint output*"))
+          (shell (executable-find "sh"))
+          (coding-system-for-read 'utf-8-unix)
+          (coding-system-for-write 'utf-8-unix)
+          (process-connection-type nil)
+          input-file process)
+      (condition-case err
+          (save-restriction
+            (widen)
+            (when shell
+              (setq input-file (make-temp-file "flylint-"))
+              (let (write-region-annotate-functions buffer-file-format)
+                (write-region (point-min) (point-max) input-file nil 'quiet))
+              (setq command (append (list shell "-c" "exec \"$@\" < \"$0\"" input-file
+                                          (executable-find (car command)))
+                                    (cdr command))))
+            (setq process (apply #'start-process "flylint" output command))
+            (setq flylint--process process)
+            (set-process-query-on-exit-flag process nil)
+            (process-put process 'flylint-source source)
+            (process-put process 'flylint-tick tick)
+            (process-put process 'flylint-checker name)
+            (process-put process 'flylint-parser parser)
+            (process-put process 'flylint-exit-statuses exit-statuses)
+            (process-put process 'flylint-input-file input-file)
+            (set-process-sentinel process #'flylint--finish)
+            (unless input-file
+              (process-send-region process (point-min) (point-max))
+              (when (process-live-p process)
+                (process-send-eof process))))
+        (quit
+         (if process
+             (when (eq process flylint--process)
+               (flylint--cancel))
+           (flylint--release output input-file))
+         (signal (car err) (cdr err)))
+        (error
+         (cond
+          ((not process)
+           (flylint--release output input-file)
+           (message "Flylint %s: %s" name (error-message-string err)))
+          ((and (eq process flylint--process) (process-live-p process))
+           (flylint--cancel)
+           (message "Flylint %s: %s" name (error-message-string err)))))))))
 
 (defun flylint-check-buffer ()
   "Check the current buffer immediately when Flylint mode is enabled."

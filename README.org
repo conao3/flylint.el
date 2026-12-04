@@ -75,6 +75,12 @@ A nil column means the start of the line. If multiple checkers match, Flylint
 runs the last one registered whose executable is available. Exit codes 0 and
 1 are parsed by default. Pass a list of exit codes as the fifth argument to
 =flylint-register-checker= to override that.
+Flylint reports a failing checker's exit status and the first line of its
+output in the echo area.
+
+When =sh= is available, Flylint feeds the checker from a private temporary
+file so that a slow reader cannot hold up Emacs. Flylint removes the file
+when the check finishes or is canceled.
 
 * Customization
 
