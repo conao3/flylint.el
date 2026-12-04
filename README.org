@@ -80,7 +80,7 @@ output in the echo area.
 
 When =sh= is available, Flylint feeds the checker from a private temporary
 file so that a slow reader cannot hold up Emacs. Flylint removes the file
-when the check finishes or is canceled.
+when the check finishes, is canceled, or Emacs exits.
 
 * Customization
 

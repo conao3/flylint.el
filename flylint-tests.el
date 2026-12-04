@@ -255,6 +255,29 @@
         (should (re-search-backward
                  "Flylint test: .*2: missing sample configuration" nil t))))))
 
+(ert-deftest flylint-tests-cleans-input-on-emacs-exit ()
+  (let* ((temp-dir (file-name-as-directory (make-temp-file "flylint-exit-" t)))
+         (emacs (expand-file-name invocation-name invocation-directory))
+         (form
+          `(let ((temporary-file-directory ,temp-dir))
+             (with-current-buffer (get-buffer-create "*Flylint exit test*")
+               (text-mode)
+               (insert "unsaved text")
+               (flylint-register-checker 'slow '("sh" "-c" "exec sleep 5")
+                                         #'ignore '(text-mode))
+               (flylint-mode 1)
+               (flylint-check-buffer)
+               (unless (file-exists-p (process-get flylint--process 'flylint-input-file))
+                 (kill-emacs 2))
+               (kill-emacs 0)))))
+    (unwind-protect
+        (progn
+          (should (equal 0 (call-process emacs nil nil nil
+                                        "-Q" "--batch" "-l" (locate-library "flylint")
+                                        "--eval" (prin1-to-string form))))
+          (should-not (directory-files temp-dir nil "^flylint-")))
+      (delete-directory temp-dir t))))
+
 ;; Local Variables:
 ;; indent-tabs-mode: nil
 ;; End:

@@ -116,6 +116,14 @@ The most recent matching registration with an available command takes priority."
         (flylint--release (process-buffer process)
                           (process-get process 'flylint-input-file))))))
 
+(defun flylint--shutdown ()
+  "Cancel running Flylint checks before Emacs exits."
+  (dolist (buffer (buffer-list))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (when flylint--process
+          (flylint--cancel))))))
+
 (defun flylint--cleanup ()
   "Clear diagnostics and stop the current check."
   (flylint--cancel)
@@ -214,16 +222,18 @@ The most recent matching registration with an available command takes priority."
               (setq command (append (list shell "-c" "exec \"$@\" < \"$0\"" input-file
                                           (executable-find (car command)))
                                     (cdr command))))
-            (setq process (apply #'start-process "flylint" output command))
-            (setq flylint--process process)
-            (set-process-query-on-exit-flag process nil)
-            (process-put process 'flylint-source source)
-            (process-put process 'flylint-tick tick)
-            (process-put process 'flylint-checker name)
-            (process-put process 'flylint-parser parser)
-            (process-put process 'flylint-exit-statuses exit-statuses)
-            (process-put process 'flylint-input-file input-file)
-            (set-process-sentinel process #'flylint--finish)
+            (let ((inhibit-quit t))
+              (setq process (apply #'start-process "flylint" output command))
+              (setq flylint--process process)
+              (set-process-query-on-exit-flag process nil)
+              (process-put process 'flylint-source source)
+              (process-put process 'flylint-tick tick)
+              (process-put process 'flylint-checker name)
+              (process-put process 'flylint-parser parser)
+              (process-put process 'flylint-exit-statuses exit-statuses)
+              (process-put process 'flylint-input-file input-file)
+              (set-process-sentinel process #'flylint--finish)
+              (add-hook 'kill-emacs-hook #'flylint--shutdown))
             (unless input-file
               (process-send-region process (point-min) (point-max))
               (when (process-live-p process)
