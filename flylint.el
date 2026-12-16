@@ -147,7 +147,7 @@ The most recent matching registration with an available command takes priority."
                  (end (progn
                         (goto-char start)
                         (skip-syntax-forward "w_" end-of-line)
-                        (max (point) (min (point-max) (1+ start)))))
+                        (max (point) (min end-of-line (1+ start)))))
                  (overlay (make-overlay start end)))
             (overlay-put overlay 'face face)
             (overlay-put overlay 'help-echo (flylint-error-message diagnostic))
@@ -175,13 +175,19 @@ The most recent matching registration with an available command takes priority."
                      (memq (process-exit-status process)
                            (process-get process 'flylint-exit-statuses)))
                 (let ((diagnostics
-                       (funcall (process-get process 'flylint-parser) text)))
+                       (save-excursion
+                         (save-restriction
+                           (funcall (process-get process 'flylint-parser) text)))))
                   (when (and flylint-mode
                              (= tick (buffer-chars-modified-tick))
                              (not (or flylint--timer flylint--process)))
+                    (unless (cl-list-length diagnostics)
+                      (error "Parser returned a circular diagnostics list"))
                     (save-restriction
                       (widen)
-                      (mapc #'flylint--add-overlay diagnostics))))
+                      (dolist (diagnostic diagnostics)
+                        (when (flylint-error-p diagnostic)
+                          (flylint--add-overlay diagnostic))))))
               (flylint--report-failure name event text)))
         (error
          (flylint--clear-overlays)
@@ -261,6 +267,53 @@ The most recent matching registration with an available command takes priority."
     (let ((checker (flylint--checker)))
       (when checker
         (flylint--start checker)))))
+
+(defun flylint--navigate (count)
+  "Move COUNT diagnostic locations, wrapping within the accessible buffer."
+  (unless (zerop count)
+    (let* ((here (point))
+           (starts
+            (sort
+             (delete-dups
+              (cl-loop for overlay in flylint--overlays
+                       for start = (overlay-start overlay)
+                       when (and start (<= (point-min) start (point-max)))
+                       collect start))
+             #'<)))
+      (unless starts
+        (user-error "No Flylint diagnostics in the accessible buffer"))
+      (let* ((index (cl-count-if
+                     (if (> count 0)
+                         (lambda (start) (<= start here))
+                       (lambda (start) (< start here)))
+                     starts))
+             (offset (if (> count 0) (1- count) count))
+             (target (nth (mod (+ index offset) (length starts)) starts))
+             (messages
+              (cl-loop for overlay in flylint--overlays
+                       for text = (overlay-get overlay 'help-echo)
+                       when (and (equal (overlay-start overlay) target) text)
+                       collect (format "%s" text))))
+        (goto-char target)
+        (message "%s" (if messages
+                          (mapconcat #'identity (nreverse messages) "; ")
+                        "Flylint diagnostic"))))))
+
+;;;###autoload
+(defun flylint-next-error (&optional count)
+  "Move to the next Flylint diagnostic and show its message.
+Move forward COUNT distinct locations, defaulting to one.
+A negative COUNT moves backward.  Wrap within the accessible buffer."
+  (interactive "p")
+  (flylint--navigate (or count 1)))
+
+;;;###autoload
+(defun flylint-previous-error (&optional count)
+  "Move to the previous Flylint diagnostic and show its message.
+Move backward COUNT distinct locations, defaulting to one.
+A negative COUNT moves forward.  Wrap within the accessible buffer."
+  (interactive "p")
+  (flylint--navigate (- (or count 1))))
 
 (defun flylint--check-buffer (buffer)
   "Start the deferred check in BUFFER."

@@ -68,13 +68,20 @@ Hover over an underline to read the diagnostic. Use =M-x flylint-check-buffer=
 to check immediately, or toggle checking in the current buffer with
 =M-x flylint-mode=.
 
+Use =M-x flylint-next-error= and =M-x flylint-previous-error= to jump between
+diagnostics and read their messages in the echo area. These commands wrap
+within the accessible part of the buffer. A numeric prefix jumps by that
+many distinct locations; diagnostics at the same location are shown together.
+
 Flylint checks the full buffer, including unsaved edits, by sending UTF-8
 text to the checker on standard input. The parser receives stdout and stderr
 together and returns diagnostics with one-based line and character columns.
-A nil column means the start of the line. If multiple checkers match, Flylint
-runs the last one registered whose executable is available. Exit codes 0 and
-1 are parsed by default. Pass a list of exit codes as the fifth argument to
-=flylint-register-checker= to override that.
+A nil column means the start of the line. A column beyond the end of a line
+is shown at its end. Invalid entries in a parser's diagnostic list are skipped.
+If multiple checkers match, Flylint runs the last one registered whose
+executable is available. Exit codes 0 and 1 are parsed by default. Pass a list
+of exit codes as the fifth argument to =flylint-register-checker= to override
+that.
 Flylint reports a failing checker's exit status and the first line of its
 output in the echo area.
 
@@ -91,6 +98,10 @@ M-x customize-group RET flylint RET
 #+end_src
 
 * Contributing
+
+Run =make check= to check documentation, byte-compile the package with
+warnings treated as errors, and run the ERT suite. The checks need no
+network access or third-party Emacs packages.
 
 Contributions are welcome. Please feel free to submit issues and pull requests on [[https://github.com/conao3/flylint.el][GitHub]].
 
