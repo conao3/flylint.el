@@ -284,6 +284,9 @@
         (list (flylint-error-new 1 1 'warning "First")
               nil
               'bad-entry
+              (if (fboundp 'record)
+                  (record 'flylint-error 1)
+                [cl-struct-flylint-error 1])
               (flylint-error-new 2 "invalid" 'warning "Wrong column")
               (flylint-error-new 2 1 'info "Second")))
     (with-temp-buffer

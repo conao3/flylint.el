@@ -186,7 +186,10 @@ The most recent matching registration with an available command takes priority."
                     (save-restriction
                       (widen)
                       (dolist (diagnostic diagnostics)
-                        (when (flylint-error-p diagnostic)
+                        ;; A matching type tag alone does not guarantee
+                        ;; that the slots through MESSAGE are present.
+                        (when (and (flylint-error-p diagnostic)
+                                   (>= (length diagnostic) 5))
                           (flylint--add-overlay diagnostic))))))
               (flylint--report-failure name event text)))
         (error
