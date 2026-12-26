@@ -1,0 +1,28 @@
+flylint.el 21201513786ad84482a686d4efe8250f4a9719ff
+Feature and customization group: flylint
+Option: flylint-delay (number, default 0.4 seconds)
+Faces: flylint-error flylint-warning flylint-info
+Buffer-local variable: flylint-mode
+Hook: flylint-mode-hook
+
+Commands
+(flylint-mode &optional arg) [autoload]
+(flylint-check-buffer)
+(flylint-next-error &optional count) [autoload]
+(flylint-previous-error &optional count) [autoload]
+
+Registration
+(flylint-register-checker name command parser modes &optional exit-statuses)
+parser: combined stdout and stderr string -> list of flylint-error
+default exit-statuses: (0 1)
+
+Structure flylint-error
+(flylint-error-new line column level message &key checker)
+(flylint-error-p object)
+(copy-flylint-error diagnostic)
+Setf accessors
+(flylint-error-line diagnostic)
+(flylint-error-column diagnostic)
+(flylint-error-level diagnostic)
+(flylint-error-message diagnostic)
+(flylint-error-checker diagnostic)

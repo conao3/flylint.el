@@ -1,0 +1,38 @@
+{
+  "stage": 1,
+  "scope": [
+    "flylint.el:1-356",
+    "flylint-tests.el:1-420"
+  ],
+  "findings": [
+    {
+      "id": 1,
+      "category": "test gap",
+      "location": "flylint-tests.el:192-209",
+      "title": "Replacement and stderr are indistinguishable from the original checker",
+      "evidence": "Ignoring duplicate registrations in memory still passes this test. The original cat echoes the same marker as the replacement shell command, and the registry still contains one entry. Use input without the marker and assert that the replacement parser receives the stderr marker."
+    },
+    {
+      "id": 2,
+      "category": "test gap",
+      "location": "flylint-tests.el:180-190",
+      "title": "Missing publication looks like a rejected location",
+      "evidence": "Replacing flylint--publish with a no-op still passes this test. Return a valid line 1 diagnostic together with the invalid line 2 entry and assert that only the first survives."
+    },
+    {
+      "id": 3,
+      "category": "runtime bug",
+      "location": "flylint.el:177-193,208-210",
+      "title": "A completed nested check allows stale publication",
+      "evidence": "With a text buffer containing word, register cat and have the first parser call flylint-check-buffer, wait for completion via accept-process-output, then return old at 1:1. The second invocation returns new at 1:1 immediately. Emacs 30.1 reports both old and new in flylint--overlays. The tick is unchanged and the newer process and timer are already nil. Check a per-buffer generation after parsing so only the newest result survives."
+    }
+  ],
+  "no_findings": [
+    "unconditionally passing tests",
+    "redundant wrappers",
+    "comments restating code",
+    "dead compatibility paths",
+    "duplicated logic",
+    "slow fixed sleeps"
+  ]
+}

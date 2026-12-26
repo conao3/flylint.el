@@ -1,0 +1,60 @@
+{
+  "base": "21201513786ad84482a686d4efe8250f4a9719ff",
+  "environment": "Codex Cloud Debian 13 x86_64, Emacs 30.1 nox",
+  "command": "make check",
+  "clock": "Python perf_counter_ns around each subprocess",
+  "runs": [
+    {
+      "wall_ns": 2158865230,
+      "exit": 0,
+      "passed": 16
+    },
+    {
+      "wall_ns": 1915231088,
+      "exit": 0,
+      "passed": 16
+    },
+    {
+      "wall_ns": 1575345200,
+      "exit": 0,
+      "passed": 16
+    },
+    {
+      "wall_ns": 1770502437,
+      "exit": 0,
+      "passed": 16
+    },
+    {
+      "wall_ns": 1945623130,
+      "exit": 0,
+      "passed": 16
+    },
+    {
+      "wall_ns": 2124871691,
+      "exit": 0,
+      "passed": 16
+    },
+    {
+      "wall_ns": 2009748063,
+      "exit": 0,
+      "passed": 16
+    },
+    {
+      "wall_ns": 1703278363,
+      "exit": 0,
+      "passed": 16
+    },
+    {
+      "wall_ns": 2289107659,
+      "exit": 0,
+      "passed": 16
+    },
+    {
+      "wall_ns": 1945639136,
+      "exit": 0,
+      "passed": 16
+    }
+  ],
+  "median_ns": 1945631133.0,
+  "observed_flakes": []
+}
