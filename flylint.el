@@ -67,6 +67,8 @@
 (defvar-local flylint--timer nil)
 (defvar-local flylint--process nil)
 (defvar-local flylint--overlays nil)
+(defvar-local flylint--generation nil
+  "Unique token invalidated by cleanup, even during a parser callback.")
 
 (defun flylint-register-checker (name command parser modes &optional exit-statuses)
   "Register or replace the checker NAME.
@@ -126,6 +128,7 @@ The most recent matching registration with an available command takes priority."
 
 (defun flylint--cleanup ()
   "Clear diagnostics and stop the current check."
+  (setq flylint--generation (list nil))
   (flylint--cancel)
   (flylint--clear-overlays))
 
@@ -166,7 +169,8 @@ The most recent matching registration with an available command takes priority."
 
 (defun flylint--publish (process output event)
   "Parse diagnostics from PROCESS in OUTPUT or report failure EVENT."
-  (let ((tick (process-get process 'flylint-tick))
+  (let ((generation flylint--generation)
+        (tick (process-get process 'flylint-tick))
         (name (process-get process 'flylint-checker)))
     (when (and flylint-mode (= tick (buffer-chars-modified-tick)))
       (condition-case err
@@ -180,7 +184,7 @@ The most recent matching registration with an available command takes priority."
                            (funcall (process-get process 'flylint-parser) text)))))
                   (when (and flylint-mode
                              (= tick (buffer-chars-modified-tick))
-                             (not (or flylint--timer flylint--process)))
+                             (eq generation flylint--generation))
                     (unless (cl-list-length diagnostics)
                       (error "Parser returned a circular diagnostics list"))
                     (save-restriction
@@ -193,8 +197,9 @@ The most recent matching registration with an available command takes priority."
                           (flylint--add-overlay diagnostic))))))
               (flylint--report-failure name event text)))
         (error
-         (flylint--clear-overlays)
-         (message "Flylint %s: %s" name (error-message-string err)))))))
+         (when (eq generation flylint--generation)
+           (flylint--clear-overlays)
+           (message "Flylint %s: %s" name (error-message-string err))))))))
 
 (defun flylint--finish (process event)
   "Publish diagnostics from PROCESS after its terminal EVENT."
