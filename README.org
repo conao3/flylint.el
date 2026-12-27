@@ -1,118 +1,68 @@
-#+author: Naoya Yamashita
-
+#+author: conao3
 #+html: <p align="center"><img src="docs/assets/banner.png" alt="flylint.el: Check your code while you type, right inside Emacs" width="880"></p>
-
 #+html: <p align="center"><strong>Check your code while you type, right inside Emacs</strong></p>
-
 #+html: <p align="center"><a href="https://elispore.conao3.com/?q=repo:conao3/flylint.el"><img src="https://img.shields.io/static/v1?label=elispore&amp;message=flylint.el&amp;color=c96442" alt="Elispore"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/flylint.el" alt="License"></a> <a href="flylint.el"><img src="https://img.shields.io/badge/Emacs-24.4%2B-7F5AB6" alt="Emacs 24.4+"></a> <a href="https://github.com/conao3/flylint.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/flylint.el?style=flat" alt="GitHub stars"></a></p>
-
 #+html: <p align="center"><a href="#installation">Install</a> | <a href="#usage">Usage</a> | <a href="#customization">Customization</a> | <a href="#license">License</a></p>
-
 #+html: <h1>flylint.el</h1>
 
-A lightweight linting framework for Emacs.
+Running linters manually after saving slows down feedback while writing code. =flylint.el= is a lightweight on-the-fly linting framework for Emacs 24.4+ that runs registered checkers against unsaved buffer text after a short idle delay and displays diagnostics inline.
 
-* Overview
-
-Flylint provides a foundation for on-the-fly syntax checking in Emacs. It aims to offer a simple and extensible interface for integrating various linting tools.
-
-* Requirements
-
-- Emacs 24.4 or later
+[[./docs/assets/diagnostics.png]]
 
 * Installation
 
-** Manual Installation
-
-Clone the repository and add it to your load path:
+Install directly from GitHub with =package-vc-install= (Emacs 29+) or a local =leaf= =:load-path=:
 
 #+begin_src emacs-lisp
-(add-to-list 'load-path "/path/to/flylint.el")
-(require 'flylint)
+;; Built-in package-vc (Emacs 29+)
+(package-vc-install "https://github.com/conao3/flylint.el")
 #+end_src
 
-** Using leaf.el
-
 #+begin_src emacs-lisp
+;; With leaf and a local checkout
 (leaf flylint
-  :load-path "/path/to/flylint.el")
+  :load-path "/path/to/flylint.el"
+  :hook (prog-mode-hook . flylint-mode))
 #+end_src
 
 * Usage
 
-Register a checker for the modes you want to lint. This example uses
-=awk= to flag TODO markers in programming buffers.
+Register a checker with =flylint-register-checker=, supplying the command, a parser that returns =flylint-error-new= diagnostics, and target major modes:
 
 #+begin_src emacs-lisp
 (require 'flylint)
 
 (flylint-register-checker
- 'todo
- '("awk" "match($0, /TODO/) { print NR, RSTART }")
- (lambda (output)
-   (mapcar (lambda (line)
-             (let ((position (mapcar #'string-to-number (split-string line))))
-               (flylint-error-new (car position) (cadr position)
-                                  'warning "Resolve this TODO")))
-           (split-string output "\n" t)))
- '(prog-mode))
-
-(add-hook 'prog-mode-hook #'flylint-mode)
+ 'my-shellcheck
+ :command '("shellcheck" "-f" "gcc" "-")
+ :modes '(sh-mode)
+ :parser (lambda (output)
+           (let (errors)
+             (dolist (line (split-string output "\n" t))
+               (when (string-match "^[^:]+:\\([0-9]+\\):\\([0-9]+\\): \\([^:]+\\): \\(.*\\)$" line)
+                 (push (flylint-error-new
+                        :line (string-to-number (match-string 1 line))
+                        :column (string-to-number (match-string 2 line))
+                        :level (intern (match-string 3 line))
+                        :message (match-string 4 line))
+                       errors)))
+             (nreverse errors))))
 #+end_src
 
-[[file:docs/assets/diagnostics.png]]
+Interactive commands:
 
-Example buffer in Emacs 31.1 with the Modus Operandi theme.
-
-Hover over an underline to read the diagnostic. Use =M-x flylint-check-buffer=
-to check immediately, or toggle checking in the current buffer with
-=M-x flylint-mode=.
-
-Use =M-x flylint-next-error= and =M-x flylint-previous-error= to jump between
-diagnostics and read their messages in the echo area. These commands wrap
-within the accessible part of the buffer. A numeric prefix jumps by that
-many distinct locations; diagnostics at the same location are shown together.
-
-Flylint checks the full buffer, including unsaved edits, by sending UTF-8
-text to the checker on standard input. The parser receives stdout and stderr
-together and returns diagnostics with one-based line and character columns.
-A nil column means the start of the line. A column beyond the end of a line
-is shown at its end. Invalid entries in a parser's diagnostic list are skipped.
-If multiple checkers match, Flylint runs the last one registered whose
-executable is available. Exit codes 0 and 1 are parsed by default. Pass a list
-of exit codes as the fifth argument to =flylint-register-checker= to override
-that.
-Flylint reports a failing checker's exit status and the first line of its
-output in the echo area.
-
-When =sh= is available, Flylint feeds the checker from a private temporary
-file so that a slow reader cannot hold up Emacs. Flylint removes the file
-when the check finishes, is canceled, or Emacs exits.
+- =M-x flylint-mode=: enable automatic on-the-fly checking in the current buffer.
+- =M-x flylint-check-buffer=: run active checkers immediately on the current buffer.
+- =M-x flylint-next-error= / =M-x flylint-previous-error=: jump between diagnostics.
 
 * Customization
 
-You can customize flylint through the customization interface:
+Adjust the idle delay before checkers run after edits (default =0.4= seconds):
 
-#+begin_src
-M-x customize-group RET flylint RET
+#+begin_src emacs-lisp
+(setq flylint-delay 0.4)
 #+end_src
-
-* Contributing
-
-Run =make check= to check documentation, byte-compile the package with
-warnings treated as errors, and run the ERT suite. The checks need no
-network access or third-party Emacs packages.
-
-Contributions are welcome. Please feel free to submit issues and pull requests on [[https://github.com/conao3/flylint.el][GitHub]].
 
 * License
 
-#+begin_example
-Affero General Public License Version 3 (AGPLv3)
-Copyright (c) Naoya Yamashita - https://conao3.com
-https://github.com/conao3/flylint.el/blob/master/LICENSE
-#+end_example
-
-* Author
-
-Naoya Yamashita ([[https://github.com/conao3][conao3]])
+GPL-3.0. See [[file:LICENSE][LICENSE]] for details.
